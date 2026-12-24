@@ -1,0 +1,33 @@
+name: Update Breakout Radar
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 18 * * 1-5"
+      timezone: "America/New_York"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python publish.py
+      - run: mkdir site && cp index.html data.json manifest.webmanifest sw.js icon-*.png site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deploy
