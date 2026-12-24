@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Breakout Radar</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0f1b2d">
+<style>
+:root{--bg:#fff;--ink:#17202a;--mute:#66707c;--line:#dde1e6;--head:#f3f5f7;--up:#0a7d43;--down:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#12161b;--ink:#e8ecf1;--mute:#98a3af;--line:#2c353f;--head:#1c222a;--up:#4ccf89;--down:#ff8a80}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+select,button{font:inherit;padding:5px 8px;margin:0 8px 8px 0;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.wrap{overflow:auto;max-height:75vh;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right}
+th{position:sticky;top:0;background:var(--head);cursor:pointer}
+.t{text-align:left}.up{color:var(--up)}.down{color:var(--down)}a{color:inherit;font-weight:600}p{color:var(--mute);margin:6px 0}
+#guide{display:flex;flex-wrap:wrap;gap:16px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:8px}
+#guide[hidden]{display:none}#guide h3{margin:0}#guide>div:last-child{flex:1;min-width:220px}#pic svg{width:320px;max-width:100%;display:block}
+#pic text{font-size:11px;fill:var(--mute)}td.pat{cursor:pointer;text-decoration:underline dotted}
+#tip{position:fixed;z-index:9;max-width:240px;padding:8px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:13px;pointer-events:none}
+#tip[hidden]{display:none}
+th{touch-action:manipulation}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--bg);text-align:left}
+th:first-child{z-index:2;background:var(--head)}td:first-child{z-index:1}
+@media(max-width:700px),(max-height:500px){
+body{padding:8px}h2{font-size:18px;margin:4px 0}
+#filters{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+select,button{font-size:16px;margin:0;min-height:42px;min-width:0}
+th,td{padding:10px 8px}.wrap{max-height:70vh}#pic svg{width:100%}#pic{width:100%}}
+</style></head><body>
+<h2><img src="icon-192.png" alt="" width="28" height="28" style="vertical-align:-6px;border-radius:6px"> Breakout Radar</h2>
+<div id="tip" role="tooltip" hidden></div>
+<div id="filters"></div>
+<div id="guide" hidden><div id="pic"></div><div><h3 id="gname"></h3><p id="gtext"></p></div></div>
+<p id="status">Loading...</p>
+<div class="wrap"><table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
+<p>Hover, click or tap a column header for its description. Clicking also sorts.</p>
+<p><b>Worked</b> = share of past breakouts of that pattern and timeframe, across your list, that reached a gain of twice the risk before the stop. <b>Avg</b> = average result in multiples of the risk (above 0 made money before costs). Shows "too few" under 20 samples. Past results do not predict future ones. Not financial advice.</p>
+<script>
+const $=id=>document.getElementById(id);
+const pct=v=>v==null?"n/a":(v>0?"+":"")+v+"%";
+const big=v=>v==null?"n/a":v>=1e9?(v/1e9).toFixed(2)+"B":v>=1e6?(v/1e6).toFixed(1)+"M":Math.round(v/1e3)+"K";
+const cols=[["ticker","Ticker"],["timeframe","Chart"],["pattern","Pattern"],["status","Status"],["level","Buy at"],["stop","Stop"],["target","Take profit"],["gain","Gain to target",pct],
+ ["price","Price"],["day","Day",pct],["week","Week",pct],["month","Month",pct],["year","Year",pct],["float","Float",big],["cap","Cap"],
+ ["volume","Volume",big],["volratio","Pattern vol",v=>v+"x"],["spike","Daily spike",v=>v||"-"],
+ ["winrate","Worked",v=>v==null?"too few":v+"%"],["avgr","Avg",v=>v==null?"too few":v+"R"],["n","Samples"]];
+const help={ticker:"The stock's symbol. Click it to open its chart on Yahoo.",
+timeframe:"Which chart the pattern is on: each bar is one day, week or month.",
+pattern:"The chart pattern found. Click a name in the table to see a sketch.",
+status:"Setting up: within 5% below the buy price. Breaking out: a finished bar closed above it on strong volume. Above level, unconfirmed: price passed it, but not yet on a finished bar with strong volume.",
+level:"The breakout price. Wait for the stock to reach it.",
+stop:"Sell here to limit the loss if the trade goes against you.",
+target:"Price to take profit: the buy price plus twice the distance to the stop.",
+gain:"Percentage gain from the buy price to the take profit price.",
+price:"Latest price in the downloaded data. It is not a live quote.",
+day:"Price change over the last trading day.",week:"Price change over the last 5 trading days.",
+month:"Price change over the last 21 trading days.",year:"Price change over the last 252 trading days.",
+float:"Shares available for the public to trade. A small float can mean bigger, faster moves.",
+cap:"Company size by market value. Mega: $200B+. Large: $10B to $200B. Mid: $2B to $10B. Small: $300M to $2B. Micro: under $300M.",
+volume:"Shares traded on the latest full trading day.",
+volratio:"Volume of the latest finished bar on this chart compared with its 20-bar average. 2x means double.",
+spike:"An unusually big move on the latest day with at least 1.5x normal volume. A dash means none.",
+winrate:"Share of past breakouts of this pattern and chart type, across your list, that hit take profit before the stop.",
+avgr:"Average past result in multiples of the amount risked. 0.5R means half the risk gained on average, before costs.",
+n:"Number of past breakouts behind Worked and Avg. More is more meaningful."};
+let shown=0;
+function tip(th,on){
+  if(on)shown=Date.now();
+  const t=$("tip");t.hidden=!on;if(!on)return;
+  t.textContent=help[th.dataset.k];
+  const r=th.getBoundingClientRect();
+  t.style.left=Math.max(8,Math.min(r.left,innerWidth-t.offsetWidth-8))+"px";
+  t.style.top=(r.bottom+6)+"px";
+}
+const text=["ticker","timeframe","pattern","status","cap","spike"];
+let rows=[], sort="avgr", dir=-1;
+const picks={timeframe:["Daily","Weekly","Monthly"],pattern:["Flat base","Bull flag","Cup with handle","Ascending triangle","Tightening range","Double bottom","Inverse head and shoulders","Pullback to average"],
+ status:["Breaking out","Setting up","Above level, unconfirmed"],cap:["Mega","Large","Mid","Small","Micro"]};
+for(const [key,opts] of Object.entries(picks)){
+  const s=document.createElement("select");s.dataset.k=key;s.setAttribute("aria-label",key);
+  s.add(new Option("All "+(key==="status"?"statuses":key+"s"),""));opts.forEach(o=>s.add(new Option(o,o)));
+  s.onchange=key==="pattern"?()=>{showGuide(s.value);draw()}:draw;$("filters").append(s);
+}
+const btn=document.createElement("button");btn.textContent="Reload list";btn.onclick=load;$("filters").append(btn);
+let installer;const ib=document.createElement("button");ib.textContent="Install app";ib.hidden=true;$("filters").append(ib);
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();installer=e;ib.hidden=false});
+ib.onclick=()=>{installer.prompt();ib.hidden=true};
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+cols.forEach(([k,name])=>{const th=document.createElement("th");th.textContent=name;th.dataset.k=k;th.tabIndex=0;
+  th.onfocus=()=>tip(th,true);th.onblur=()=>tip(th,false);
+  th.onpointerenter=e=>{if(e.pointerType==="mouse")tip(th,true)};
+  // sorting can shift the header away right after a click, so ignore that "leave"
+  th.onpointerleave=e=>{if(e.pointerType==="mouse"&&Date.now()-shown>300)tip(th,false)};if(text.includes(k))th.className="t";
+  th.onclick=()=>{dir=sort===k?-dir:-1;sort=k;draw();tip(th,true)};$("head").append(th)});
+// price path (x 0-300, higher y = higher price), buy level, stop, description
+const guides={
+"Flat base":["0,15 60,85 80,68 105,82 130,66 160,84 190,68 220,83 245,72 270,100 300,120",85,65,"After a rise, price moves sideways in a narrow range. The signal is a close above the top of the range on strong volume."],
+"Bull flag":["0,15 40,30 110,105 135,92 150,97 175,80 190,85 215,70 250,108 300,125",105,68,"A sharp run (the pole), then a short, shallow drift lower on lighter volume (the flag). The signal is a move back above the top of the pole."],
+"Cup with handle":["0,40 40,100 65,72 95,48 125,40 155,48 185,75 210,97 230,82 245,78 270,108 300,122",100,76,"A rounded dip and recovery (the cup), then a small pullback (the handle). The signal is a move above the handle."],
+"Ascending triangle":["0,20 50,95 85,45 130,95 165,62 205,95 230,78 250,95 270,110 300,122",95,76,"Price keeps stopping at the same ceiling while each low is higher than the last. The signal is a break through the ceiling."],
+"Tightening range":["0,20 40,100 75,45 120,96 150,65 185,93 210,77 235,90 250,83 275,108 300,122",92,76,"Each swing is smaller than the one before, near the highs. The signal is a move out of the last, tightest range."],
+"Double bottom":["0,110 60,35 115,85 175,36 215,70 235,66 265,100 300,115",85,33,"Two lows at about the same price form a W. The signal is a move above the peak between them."],
+"Inverse head and shoulders":["0,100 40,55 75,85 130,20 185,85 220,54 250,85 275,105 300,118",85,52,"A low, a deeper low (the head), then a higher low. The signal is a move above the neckline joining the peaks."],
+"Pullback to average":["0,15 60,55 100,80 120,100 140,85 165,72 185,80 205,98 235,110 300,128",83,69,"An uptrending stock dips back to its 20-bar average. The signal is a move above the latest bar's high."]};
+function showGuide(name){
+  const g=guides[name];$("guide").hidden=!g;if(!g)return;
+  const [pts,buy,stop,info]=g, y=v=>140-v;
+  const path=pts.split(" ").map(p=>{const [a,b]=p.split(",");return a+","+y(+b)}).join(" ");
+  const line=(v,color,label,dy)=>`<line x1="0" x2="300" y1="${y(v)}" y2="${y(v)}" stroke="var(${color})" stroke-dasharray="5 4"/><text x="-60" y="${y(v)+dy}">${label}</text>`;
+  const avg=name==="Pullback to average"?`<path d="M0,135 Q130,75 300,35" fill="none" stroke="var(--mute)"/><text x="255" y="102">average</text>`:"";
+  $("pic").innerHTML=`<svg viewBox="-62 0 362 150" role="img" aria-label="${name} sketch">${line(buy,"--up","buy at",-2)}${line(stop,"--down","stop",12)}${avg}<polyline points="${path}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  $("gname").textContent=name;$("gtext").textContent=info+" The sketch is idealized; real charts are messier.";
+}
+// close the bubble on a tap elsewhere or when the table or page moves
+document.addEventListener("pointerdown",e=>{if(!e.target.closest("th"))$("tip").hidden=true});
+addEventListener("scroll",e=>{if(Date.now()-shown>300)$("tip").hidden=true},true);
+function draw(){
+  const list=rows.filter(r=>[...document.querySelectorAll("select")].every(s=>!s.value||r[s.dataset.k]===s.value))
+   .sort((a,b)=>{const x=a[sort],y=b[sort];if(x==null)return 1;if(y==null)return -1;return (x>y?1:x<y?-1:0)*dir});
+  $("body").replaceChildren(...list.map(r=>{const tr=document.createElement("tr");
+    cols.forEach(([k,,f])=>{const td=tr.insertCell(),v=f?f(r[k]):r[k];
+      if(text.includes(k))td.className="t";
+      if(["day","week","month","year"].includes(k)&&r[k])td.className=r[k]>0?"up":"down";
+      if(k==="spike"&&r[k])td.className="t "+(r[k].startsWith("UP")?"up":"down");
+      if(k==="ticker"){const a=document.createElement("a");a.href="https://finance.yahoo.com/chart/"+encodeURIComponent(v);a.target="_blank";a.rel="noopener";a.textContent=v;td.append(a)}
+      else td.textContent=v;
+      if(k==="pattern"){td.className="t pat";td.title="Show sketch";td.onclick=()=>{showGuide(r.pattern);$("guide").scrollIntoView({block:"nearest"})}}});
+    return tr}));
+}
+async function load(){
+  let d;try{d=await (await fetch("data.json",{cache:"no-store"})).json()}catch{$("status").textContent="Could not load the list. Check your internet connection.";return}
+  rows=d.rows;draw();
+  $("status").textContent="Prices through "+d.asof+". "+rows.length+" setups. "+d.status+(navigator.onLine?"":" You are offline: showing the saved list.");
+}
+load();
+</script></body></html>
